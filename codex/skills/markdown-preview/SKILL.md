@@ -21,15 +21,19 @@ Preview a Markdown file using the bundled rp1-derived HTML templates.
    python3 /absolute/path/to/markdown-preview/scripts/preview.py "/path/to/document.md" --no-open
    ```
 
-3. Read `previewUrl` from the JSON result. Use the available browser connector
-   to find an existing tab with that exact URL (ignore only a fragment). Reuse
-   the user's browser and the preview tab from earlier turns; do not match by
-   title or Markdown basename. Follow the browser tool's session lifecycle.
+3. Use `ego-browser` for browser opening and refresh. Run `ego-browser skill`
+   and follow its installed guide, then execute browser operations through
+   `ego-browser nodejs`. This is a shell CLI: the absence of browser MCP tools
+   does not mean it is unavailable. See [Ego browser tab reuse](#ego-browser-tab-reuse).
+   Read `previewUrl` from the JSON result and find a tab with that exact URL
+   (ignore only a fragment). Do not match by title or Markdown basename.
    - If found, reload that tab so it reads the updated HTML; retain it for the user.
    - If absent, open `previewUrl` once and retain the resulting tab for the user.
-   - If the connector cannot inspect or reload the user's browser, explain that
-     limitation. For an initial preview, the script without `--no-open` can
-     launch the default browser. For a repeated preview, leave the updated HTML
+   - Only after an actual `ego-browser` command fails and the installed guide's
+     applicable diagnostics have been followed, report the command and concrete
+     failure. An existing tab in Dia or another browser is not an Ego Lite tab;
+     explain that distinction rather than claiming no browser connection exists.
+     For an initial preview, the script without `--no-open` can launch the default browser. For a repeated preview, leave the updated HTML
      at the same path and report that the existing tab needs a manual refresh;
      do not invoke the launcher again merely to refresh it.
    The standalone launcher cannot guarantee tab reuse. Do not treat the presence
@@ -40,6 +44,42 @@ Preview a Markdown file using the bundled rp1-derived HTML templates.
    content after a connector refresh before claiming it succeeded.
 5. After edits, repeat the generation and tab lookup. This is a static HTML
    snapshot, not a live-reloading server or the Neovim `:MarkdownPreview` command.
+
+## Ego browser tab reuse
+
+Keep one TaskSpace for the preview goal and record its `spaceId` in conversation
+context. On subsequent invocations, reuse that space using the installed guide's
+entry procedure (`listTaskSpaces`, then claim a previously finished user-owned
+space belonging to this goal). Do not create a new space on every preview.
+After claiming, adopt the retained tab again because old page labels have ended.
+Search `task.tabs()` within that space; it does not enumerate Dia or all spaces.
+If a prior space cannot be identified from context, report that limitation rather
+than declaring the browser disconnected or claiming an unrelated user's space.
+
+After resolving `task` and `previewUrl`, use the documented APIs:
+
+```javascript
+const match = (await task.tabs()).find(t => t.url.split("#")[0] === previewUrl);
+let page;
+if (match) {
+  page = match.label ? task.page(match.label) : await task.adopt(match.page);
+  await page.reload();
+} else {
+  // A newly created space already contains a blank p1; reuse it.
+  const blank = (await task.tabs()).find(t =>
+    t.label && t.openedBy !== "unknown" &&
+    ["about:blank", "chrome://newtab/"].includes(t.url));
+  page = blank ? task.page(blank.label) : await task.newPage();
+  await page.goto(previewUrl);
+}
+console.log({ spaceId: task.spaceId, page: page.label });
+console.log(await page.snapshot());
+```
+
+Check that the snapshot contains the updated document content. In a separate
+last browser call, follow the guide's `finish({ keep: [pageLabel] })` procedure
+so the result remains visible and can be reclaimed on the next invocation.
+`--no-open` is for HTML generation; it is not a reason to skip these browser steps.
 
 ## Options
 
