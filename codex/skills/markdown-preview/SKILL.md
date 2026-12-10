@@ -18,14 +18,28 @@ Preview a Markdown file using the bundled rp1-derived HTML templates.
    script from the user's workspace so relative input paths keep their meaning:
 
    ```bash
-   python3 /absolute/path/to/markdown-preview/scripts/preview.py "/path/to/document.md"
+   python3 /absolute/path/to/markdown-preview/scripts/preview.py "/path/to/document.md" --no-open
    ```
 
-3. Read the JSON result and report the source file and whether the browser was
-   opened. A successful launcher does not prove that browser rendering completed;
-   inspect the page if the user reports an issue or visual verification is required.
-4. To refresh after edits, rerun the command. This is a static HTML snapshot,
-   not a live-reloading server or the Neovim `:MarkdownPreview` command.
+3. Read `previewUrl` from the JSON result. Use the available browser connector
+   to find an existing tab with that exact URL (ignore only a fragment). Reuse
+   the user's browser and the preview tab from earlier turns; do not match by
+   title or Markdown basename. Follow the browser tool's session lifecycle.
+   - If found, reload that tab so it reads the updated HTML; retain it for the user.
+   - If absent, open `previewUrl` once and retain the resulting tab for the user.
+   - If the connector cannot inspect or reload the user's browser, explain that
+     limitation. For an initial preview, the script without `--no-open` can
+     launch the default browser. For a repeated preview, leave the updated HTML
+     at the same path and report that the existing tab needs a manual refresh;
+     do not invoke the launcher again merely to refresh it.
+   The standalone launcher cannot guarantee tab reuse. Do not treat the presence
+   of an HTML file as evidence that a browser tab is still open.
+4. Report the source and actual outcome: opened, refreshed, or generated with
+   manual refresh required. `browserOpened: false` from `--no-open` describes
+   only the script, not subsequent connector actions. Verify updated page
+   content after a connector refresh before claiming it succeeded.
+5. After edits, repeat the generation and tab lookup. This is a static HTML
+   snapshot, not a live-reloading server or the Neovim `:MarkdownPreview` command.
 
 ## Options
 
@@ -43,7 +57,11 @@ Wrap standalone Mermaid source in a `mermaid` code fence before previewing it.
 - Reuse `scripts/preview.py` and [TEMPLATES.md](TEMPLATES.md), rather than building
   a new renderer for each invocation.
 - Source files are read without editing or saving an open editor buffer. Output
-  is a uniquely named HTML file in the system temporary directory, with mode 0600.
+  is an HTML file in the system temporary directory, with mode 0600. Its stable
+  path is keyed by the resolved source path and user home; reruns atomically
+  replace it, including theme/title changes. Symlink aliases reuse the same
+  preview; identically named documents in different directories remain separate.
+  Temp cleanup or moving the source can invalidate an earlier preview URL.
 - HTML rendering uses version-pinned marked.js, DOMPurify, Mermaid, and, for
   GitHub/dark themes, Prism from jsDelivr. Network access is needed to load them;
   do not describe the preview as fully offline or as containing embedded libraries.

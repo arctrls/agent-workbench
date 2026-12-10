@@ -15,3 +15,4 @@ Local modifications:
   source-relative asset/link resolution, and text-only error output.
 - Removed claims that CDN-backed HTML is self-contained or that a Content
   Security Policy alone prevents script injection.
+- Reuse source-keyed HTML paths and refresh matching browser tabs via connectors.

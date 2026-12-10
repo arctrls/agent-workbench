@@ -2,6 +2,7 @@
 """Open a static Markdown preview using the rp1-derived HTML templates."""
 
 import argparse
+import hashlib
 import html
 import json
 from pathlib import Path
@@ -41,11 +42,18 @@ def main() -> int:
     try:
         source = args.file.expanduser().resolve(strict=True)
         document = render(source, args.theme, args.title or source.name)
+        # Include the user's home to avoid cross-user collisions in shared temp dirs.
+        key = hashlib.sha256(f"{Path.home()}\0{source}".encode("utf-8")).hexdigest()
+        output_path = Path(tempfile.gettempdir()) / f"markdown-preview-{key}.html"
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", prefix="markdown-preview-", suffix=".html", delete=False,
         ) as output:
             output.write(document)
-            output_path = Path(output.name)
+            staging_path = Path(output.name)
+        try:
+            staging_path.replace(output_path)
+        finally:
+            staging_path.unlink(missing_ok=True)
     except (OSError, UnicodeError, ValueError) as error:
         print(f"Preview failed: {error}", file=sys.stderr)
         return 1
@@ -59,6 +67,7 @@ def main() -> int:
     print(json.dumps({
         "filePath": str(output_path),
         "sourcePath": str(source),
+        "previewUrl": output_path.as_uri(),
         "theme": args.theme,
         "browserOpened": opened,
     }, ensure_ascii=False))

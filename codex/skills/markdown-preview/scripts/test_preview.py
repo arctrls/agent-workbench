@@ -63,10 +63,26 @@ class PreviewTests(unittest.TestCase):
         self.assertNotIn('<img', title)
         self.assertIn('&lt;img', title)
 
-    def test_repeated_preview_creates_distinct_files_and_empty_input_is_valid(self):
+    def test_repeated_preview_updates_same_file_and_empty_input_is_valid(self):
         first, _ = self.run_preview("")
-        second, _ = self.run_preview("")
+        second, document = self.run_preview("# Updated", "--theme", "dark")
+        self.assertEqual(first, second)
+        self.assertIn("# Updated", document)
+
+    def test_same_filename_in_different_directories_has_distinct_preview(self):
+        first, _ = self.run_preview("# First")
+        self.source = self.source.parent / "other" / self.source.name
+        self.source.parent.mkdir()
+        second, _ = self.run_preview("# Second")
         self.assertNotEqual(first, second)
+
+    def test_symlink_to_source_reuses_preview(self):
+        first, _ = self.run_preview("# First")
+        link = self.source.with_name("alias.md")
+        link.symlink_to(self.source)
+        self.source = link
+        second, _ = self.run_preview("# Second")
+        self.assertEqual(first, second)
 
     def test_missing_source_returns_error_without_success_output(self):
         result = subprocess.run(
