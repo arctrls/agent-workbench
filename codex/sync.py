@@ -278,6 +278,37 @@ def file_syncs(source: Path, target: Path) -> list[FileSync]:
     return operations
 
 
+CLAUDE_INSTRUCTIONS = "CLAUDE.user.md"
+CODEX_AGENTS_PLACEHOLDER = "{{CODEX_AGENTS}}"
+
+
+@dataclass(frozen=True)
+class ClaudeInstructionsPlan:
+    """Claude Code reads only CLAUDE.md, so the home-level CLAUDE.md imports the synced AGENTS.md."""
+    target: Path
+    content: bytes
+
+    @property
+    def changed(self) -> bool:
+        return read_existing(self.target) != self.content
+
+    def apply(self):
+        self.target.parent.mkdir(parents=True, exist_ok=True)
+        self.target.write_bytes(self.content)
+
+
+def plan_claude_instructions(source: Path, codex_target: Path, claude_dir: Path) -> ClaudeInstructionsPlan:
+    template = source / CLAUDE_INSTRUCTIONS
+    if not template.is_file():
+        raise ValueError(f"Sync source is missing: {template}")
+    claude_dir = claude_dir.expanduser().absolute()
+    target = claude_dir / "CLAUDE.md"
+    validate_target(claude_dir, claude_dir, directory=True)
+    validate_target(target, claude_dir, directory=False)
+    agents = str((codex_target / "AGENTS.md").absolute())
+    return ClaudeInstructionsPlan(target, template.read_text().replace(CODEX_AGENTS_PLACEHOLDER, agents).encode())
+
+
 def claude_plugin_skill_drift(source: Path) -> list[str]:
     """Differences between the Claude marketplace skill list and the managed skills."""
     manifest = json.loads((source / CLAUDE_MANIFEST).read_text())
@@ -316,7 +347,7 @@ def plan_claude_plugin(source: Path) -> tuple[str | None, list[list[str]]]:
 
 
 def sync(source: Path, target: Path, *, dry_run: bool, environment=None, shared_skills: Path | None = None,
-         claude_plugin: bool = False):
+         claude_plugin: bool = False, claude_dir: Path | None = None):
     target = target.expanduser().absolute()
     resolved_target = target.resolve()
     if (resolved_target == source or source in resolved_target.parents
@@ -343,6 +374,8 @@ def sync(source: Path, target: Path, *, dry_run: bool, environment=None, shared_
                 raise ValueError(f"Shared skill already exists with a different owner: {link}")
             links.append((link, destination))
     claude, claude_commands = plan_claude_plugin(source) if claude_plugin else (None, [])
+    instructions = plan_claude_instructions(source, target, claude_dir) if claude_dir is not None else None
+    instructions_changed = instructions is not None and instructions.changed
     rsync = shutil.which("rsync")
     if rsync is None:
         raise ValueError("rsync is required; no files were changed")
@@ -367,7 +400,9 @@ def sync(source: Path, target: Path, *, dry_run: bool, environment=None, shared_
         print("claude plugin: skipped (claude CLI not found)")
     for command in claude_commands:
         print(f"claude plugin: {' '.join(command[1:])}")
-    if config.output is None and not previews and not links and not claude_commands:
+    if instructions_changed:
+        print("claude: CLAUDE.md")
+    if config.output is None and not previews and not links and not claude_commands and not instructions_changed:
         print("No changes.")
     if dry_run:
         return
@@ -381,6 +416,8 @@ def sync(source: Path, target: Path, *, dry_run: bool, environment=None, shared_
         link.symlink_to(destination, target_is_directory=True)
     for command in claude_commands:
         subprocess.run([claude, *command], capture_output=True, text=True, check=True)
+    if instructions_changed:
+        instructions.apply()
 
 
 def content_target(target: Path) -> Path:
@@ -408,6 +445,8 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Show the same change plan without writing target files")
     parser.add_argument("--target-dir", type=Path, help="Codex target directory (default: CODEX_HOME or ~/.codex)")
     parser.add_argument("--shared-skills-dir", type=Path, help="Publish owned skill links here (normally ~/.agents/skills)")
+    parser.add_argument("--claude-dir", type=Path,
+                        help="Write CLAUDE.md importing AGENTS.md here (default ~/.claude without --target-dir)")
     parser.add_argument("--claude-plugin", action="store_true",
                         help="Register the Claude Code plugin even with --target-dir (default without it)")
     args = parser.parse_args()
@@ -416,9 +455,12 @@ def main() -> int:
         shared = args.shared_skills_dir
         if shared is None and args.target_dir is None:
             shared = Path.home() / ".agents/skills"
+        claude_dir = args.claude_dir
+        if claude_dir is None and args.target_dir is None:
+            claude_dir = Path.home() / ".claude"
         sync(Path(__file__).resolve().parent, args.target_dir or content_target(default_target()),
              dry_run=args.dry_run, environment=load_environment(), shared_skills=shared,
-             claude_plugin=args.claude_plugin or args.target_dir is None)
+             claude_plugin=args.claude_plugin or args.target_dir is None, claude_dir=claude_dir)
     except subprocess.CalledProcessError as error:
         print(f"Sync failed: {error.stderr.strip()}", file=sys.stderr)
         return 1

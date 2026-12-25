@@ -87,6 +87,7 @@ class CodexSyncTests(unittest.TestCase):
                 shutil.copy2(REPO / "codex" / name, self.source / name)
         self.write_source("config.base.toml", BASE)
         self.write_source("AGENTS.user.md", "new instructions\n")
+        self.write_source("CLAUDE.user.md", "claude rules\n@{{CODEX_AGENTS}}\n")
         self.write_source("prompts/managed.md", "new prompt\n")
         self.write_source("skills/demo/SKILL.md", "new skill\n")
         self.write_source("skills/demo/scripts/run.sh", "#!/bin/sh\nexit 0\n")
@@ -277,6 +278,41 @@ url = "https://mcp.atlassian.com/v1/mcp/authv2"
         result = self.run_sync("--dry-run")
         self.assert_success(result)
         self.assertNotIn("AGENTS.md:", result.stdout)
+
+    def test_claude_instructions_import_the_synced_agents_file(self):
+        claude_dir = self.root / "claude"
+        preview = self.run_sync("--claude-dir", str(claude_dir), "--dry-run")
+        self.assert_success(preview)
+        self.assertIn("claude: CLAUDE.md", preview.stdout)
+        self.assertFalse((claude_dir / "CLAUDE.md").exists())
+
+        self.assert_success(self.run_sync("--claude-dir", str(claude_dir)))
+        self.assertEqual((claude_dir / "CLAUDE.md").read_text(),
+                         f"claude rules\n@{(self.target / 'AGENTS.md').absolute()}\n")
+
+    def test_unchanged_claude_instructions_are_not_rewritten(self):
+        claude_dir = self.root / "claude"
+        self.assert_success(self.run_sync("--claude-dir", str(claude_dir)))
+        before = snapshot(claude_dir)
+        result = self.run_sync("--claude-dir", str(claude_dir))
+        self.assert_success(result)
+        self.assertNotIn("claude: CLAUDE.md", result.stdout)
+        self.assertEqual(snapshot(claude_dir), before)
+
+    def test_explicit_target_without_claude_dir_leaves_claude_untouched(self):
+        result = self.run_sync()
+        self.assert_success(result)
+        self.assertNotIn("claude: CLAUDE.md", result.stdout)
+        self.assertFalse((self.root / "claude").exists())
+
+    def test_symlinked_claude_instructions_are_rejected_before_any_changes(self):
+        claude_dir = self.root / "claude"
+        claude_dir.mkdir()
+        (claude_dir / "CLAUDE.md").symlink_to(self.root / "elsewhere.md")
+        before = snapshot(self.target)
+        result = self.run_sync("--claude-dir", str(claude_dir))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(snapshot(self.target), before)
 
     def test_invalid_target_toml_leaves_every_target_unchanged(self):
         self.write_target("config.toml", "invalid = [\n")
